@@ -1,11 +1,9 @@
 name: release-build
 
-# GitHub-hosted half of the release (INFRA-327). The bakery publish to
-# dl.breadway.dev stays on the Forgejo release workflow, because the signing
-# key and the published directory live on Hestia. This workflow builds the same
-# binaries in the shared CI container and publishes them to the GitHub Release,
-# so the GitHub run is a real dual-run of the build, not a draft on a runner
-# that does not exist.
+# GitHub-hosted build half of the release (INFRA-327). The bakery publish runs
+# on the Hestia self-hosted runner because the signing key and
+# /srv/breadway-dl live on that host. The Forgejo release workflow stays in
+# place until this dual-run has passed a full release cycle.
 on:
   push:
     tags: ["v*"]
@@ -54,6 +52,43 @@ jobs:
           name: breadpad-binaries
           path: dist/
 
+  publish:
+    # Needs the Hestia self-hosted runner: /srv/breadway-dl and the minisign
+    # key are host state. The operator must add the repo secret
+    # BAKERY_MINISIGN_SEC_KEY_PATH (the key file path on Hestia).
+    needs: build
+    runs-on: [self-hosted]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: breadpad-binaries
+          path: dist
+
+      - name: prepare the bakery directory
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          [ -n "${VERSION}" ] || VERSION="${GITHUB_SHA::7}"
+          PKG_DIR="/srv/breadway-dl/breadpad/${VERSION}"
+          mkdir -p "${PKG_DIR}"
+          cp dist/* "${PKG_DIR}/"
+          ln -sfn "${VERSION}" "/srv/breadway-dl/breadpad/latest"
+          echo "PKG_DIR=${PKG_DIR}" >> "$GITHUB_ENV"
+
+      - name: regenerate index.json
+        env:
+          MINISIGN_SEC_KEY: ${{ secrets.BAKERY_MINISIGN_SEC_KEY_PATH }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MINISIGN_SEC_KEY:-}" ]; then
+            echo "::error::BAKERY_MINISIGN_SEC_KEY_PATH secret not set; refusing to regenerate index.json unsigned"
+            exit 1
+          fi
+          ECOSYSTEM_CI_DIR="$(mktemp -d /tmp/bread-ecosystem-ci-release-XXXXXX)"
+          trap 'rm -rf "${ECOSYSTEM_CI_DIR}"' EXIT
+          git clone --quiet https://github.com/Breadway/bread-ecosystem.git "${ECOSYSTEM_CI_DIR}"
+          bash "${ECOSYSTEM_CI_DIR}/scripts/gen-index.sh"
+
       - name: publish the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -62,4 +97,4 @@ jobs:
           set -euo pipefail
           gh release create "${GITHUB_REF_NAME}" \
             --title "breadpad ${GITHUB_REF_NAME}" --generate-notes 2>/dev/null || true
-          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          gh release upload "${GITHUB_REF_NAME}" "${PKG_DIR}"/* --clobber
