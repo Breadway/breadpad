@@ -1,66 +1,65 @@
-name: release
+name: release-build
 
+# GitHub-hosted half of the release (INFRA-327). The bakery publish to
+# dl.breadway.dev stays on the Forgejo release workflow, because the signing
+# key and the published directory live on Hestia. This workflow builds the same
+# binaries in the shared CI container and publishes them to the GitHub Release,
+# so the GitHub run is a real dual-run of the build, not a draft on a runner
+# that does not exist.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Label for the workflow artifacts (no tag is created)"
+        required: true
+        default: "manual"
 
 permissions:
   contents: write
 
-env:
-  DL_DIR: /srv/breadway-dl
-  ECOSYSTEM_DIR: /home/breadway/Projects/bread-ecosystem
-
 jobs:
   build:
-    runs-on: [self-hosted]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: install build deps
-        run: sudo apt-get install -y libgtk-4-dev libdbus-1-dev pkg-config 2>/dev/null || true
-
-      - name: build
-        run: cargo build --release --locked
-
-      - name: prepare artifacts
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          PKG_DIR="${DL_DIR}/breadpad/${VERSION}"
-          mkdir -p "${PKG_DIR}"
-          for bin in breadpad breadman; do
-            cp "target/release/${bin}" "${PKG_DIR}/${bin}-x86_64"
-            strip "${PKG_DIR}/${bin}-x86_64"
-            sha256sum "${PKG_DIR}/${bin}-x86_64" | awk '{print $1}' \
-              > "${PKG_DIR}/${bin}-x86_64.sha256"
-          done
-          cp breadpad.example.toml "${PKG_DIR}/"
-          cp bakery.toml "${PKG_DIR}/bakery.toml"
-          ln -sfn "${VERSION}" "${DL_DIR}/breadpad/latest"
-
-      - name: ensure bread-ecosystem
-        run: |
-          if [[ -d "${ECOSYSTEM_DIR}/.git" ]]; then
-            git -C "${ECOSYSTEM_DIR}" pull --ff-only
-          else
-            mkdir -p "$(dirname "${ECOSYSTEM_DIR}")"
-            git clone https://github.com/Breadway/bread-ecosystem.git "${ECOSYSTEM_DIR}"
-          fi
-
-      - name: regenerate index.json
-        run: bash "${ECOSYSTEM_DIR}/scripts/gen-index.sh"
-
-      - name: upload to GitHub Release
+      - name: build in the shared CI container
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The pinned bread-ecosystem rev is cloned from the public GitHub
+          # mirror, so no Forgejo credential is needed.
+          BREAD_ECOSYSTEM_URL: https://github.com/Breadway/bread-ecosystem.git
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          PKG_DIR="${DL_DIR}/breadpad/${VERSION}"
+          set -euo pipefail
+          if [ ! -f ci/build.sh ]; then
+            echo "::error::ci/build.sh is missing; bakery release builds must go through the shared CI wrapper"
+            exit 1
+          fi
+          bash ci/build.sh breadpad "$PWD" cargo build --release --locked -p breadpad -p breadman --features breadman/custom-protocol
+
+      - name: stage artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for bin in breadpad breadman; do
+            cp "target/release/${bin}" "dist/${bin}-x86_64"
+            strip "dist/${bin}-x86_64"
+            sha256sum "dist/${bin}-x86_64" | awk '{print $1}' > "dist/${bin}-x86_64.sha256"
+          done
+          cp breadpad.example.toml bakery.toml dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadpad-binaries
+          path: dist/
+
+      - name: publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
           gh release create "${GITHUB_REF_NAME}" \
-            --title "breadpad v${VERSION}" --generate-notes 2>/dev/null || true
-          gh release upload "${GITHUB_REF_NAME}" \
-            "${PKG_DIR}/breadpad-x86_64" \
-            "${PKG_DIR}/breadman-x86_64" \
-            "${PKG_DIR}/breadpad-x86_64.sha256" \
-            "${PKG_DIR}/breadman-x86_64.sha256" \
-            --clobber
+            --title "breadpad ${GITHUB_REF_NAME}" --generate-notes 2>/dev/null || true
+          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
