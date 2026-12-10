@@ -34,7 +34,12 @@ jobs:
             echo "::error::ci/build.sh is missing; bakery release builds must go through the shared CI wrapper"
             exit 1
           fi
-          bash ci/build.sh cargo build --release --locked -p breadpad -p breadman --features breadman/custom-protocol
+          # --target-dir keeps the release binaries in the checkout.
+          # bread-ecosystem's copy-artifacts.sh skips a profile directory
+          # without a deps/ subdirectory, so the default shared-cache build
+          # leaves nothing under target/release here (reproduced 2026-12-10).
+          bash ci/build.sh cargo build --release --locked --target-dir target \
+            -p breadpad -p breadman --features breadman/custom-protocol
 
       - name: stage artifacts
         run: |
