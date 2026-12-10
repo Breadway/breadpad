@@ -56,6 +56,9 @@ jobs:
     # Needs the Hestia self-hosted runner: /srv/breadway-dl and the minisign
     # key are host state. The operator must add the repo secret
     # BAKERY_MINISIGN_SEC_KEY_PATH (the key file path on Hestia).
+    # A manual dispatch only builds: never stage or repoint latest from a
+    # dry run.
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: [self-hosted]
     steps:
