@@ -15,7 +15,7 @@ const APP_ID: &str = "pad";
 /// breadd being absent is not an error: [`BreadClient::subscribe`] reconnects
 /// with backoff, and `on_event` simply isn't called until the daemon is up.
 pub fn run() -> Result<()> {
-    let client = BreadClient::connect(APP_ID);
+    let client = BreadClient::connect_without_bug_reporting(APP_ID);
     if client.health().is_none() {
         tracing::warn!("breadd unreachable; command subscription will connect when it comes back");
     }
@@ -47,7 +47,7 @@ fn handle_command(event: &BreadEvent) {
 fn handle_capture() {
     // Same as running `breadpad` with no args: open the capture popup.
     let result = spawn_self();
-    let client = BreadClient::connect(APP_ID);
+    let client = BreadClient::connect_without_bug_reporting(APP_ID);
     match result {
         Ok(_) => client.emit("bread.pad.capture.done", serde_json::json!({})),
         Err(e) => {
