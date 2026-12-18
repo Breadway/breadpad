@@ -314,6 +314,10 @@ fn frontend_error_reaches_sandbox_breadd_store() {
     let sandbox = match breadd_binary() {
         Some(binary) => Sandbox::start_real(root, &binary),
         None => {
+            // Fallback limitation: fake-socket capture proves only that the
+            // client emits the expected bug.logs payload, not breadd store
+            // persistence. Sandbox mode (BREADD_BIN set) is the
+            // persistence-proving mode.
             eprintln!(
                 "breadd binary not found (set BREADD_BIN); using fake-socket capture fallback"
             );
@@ -354,23 +358,50 @@ fn frontend_error_reaches_sandbox_breadd_store() {
         format!("{}: short", "s".repeat(200)),
         format!("{}: {}", "s".repeat(200), "m".repeat(1846)),
     ];
-    let lines = sandbox.wait_for_lines(expected.len());
-    assert!(lines.len() >= expected.len(), "{lines:?}");
+    // Cap assertions: 2000-char message, 200-char source plus ": short"
+    // (207 chars), and the 2048-byte combined message plus source clip from
+    // bread-utils.
+    assert_eq!(expected[2].len(), 2000);
+    assert_eq!(expected[3].len(), 207);
+    assert_eq!(expected[4].len(), 2048);
 
-    for (line, want) in lines.iter().zip(&expected) {
+    let lines = sandbox.wait_for_lines(expected.len());
+    assert_eq!(lines.len(), expected.len(), "{lines:?}");
+
+    // Shared payload assertions for sandbox and fallback capture modes: exact
+    // line shape, level, timestamp, scrubbing, and set of messages. Requests
+    // are fire-and-forget and breadd handles connections concurrently, so
+    // cross-request append order is not guaranteed; compare sorted messages.
+    let mut stored_messages = Vec::with_capacity(lines.len());
+    for line in &lines {
         let object = line.as_object().expect("stored line object");
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, ["level", "msg", "t"], "line shape: {line}");
         assert_eq!(line["level"], "ERROR", "{line}");
-        assert_eq!(line["msg"], want.as_str(), "{line}");
         assert!(
             line["t"].as_u64().is_some_and(|t| t > 0),
             "stored line needs epoch millis: {line}"
         );
+        let msg = line["msg"].as_str().expect("stored msg string");
+        for raw in [
+            "tester@example.com",
+            "203.0.113.7",
+            "bob@example.net",
+            "/home/alice",
+        ] {
+            assert!(!msg.contains(raw), "{raw:?} leaked: {line}");
+        }
+        stored_messages.push(msg.to_string());
         eprintln!("stored log line: {line}");
     }
+    stored_messages.sort_unstable();
+    let mut want_messages = expected;
+    want_messages.sort_unstable();
+    assert_eq!(stored_messages, want_messages, "{lines:?}");
 
+    // Sandbox store persistence assertions only: fake-socket capture has no
+    // breadd store or management IPC surface.
     if sandbox.child.is_some() {
         let status = ipc_call(&sandbox.socket, "bug.status", json!({})).unwrap();
         let result = &status["result"];
@@ -381,8 +412,13 @@ fn frontend_error_reaches_sandbox_breadd_store() {
             "status missing {APP_ID}: {status}"
         );
         let disk = fs::read_to_string(sandbox.store_log_path()).unwrap();
-        assert!(!disk.contains("tester@example.com"), "{disk}");
-        assert!(!disk.contains("203.0.113.7"), "{disk}");
-        assert!(!disk.contains("bob@example.net"), "{disk}");
+        for raw in [
+            "tester@example.com",
+            "203.0.113.7",
+            "bob@example.net",
+            "/home/alice",
+        ] {
+            assert!(!disk.contains(raw), "{raw:?} leaked in log.jsonl: {disk}");
+        }
     }
 }
