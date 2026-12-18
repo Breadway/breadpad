@@ -35,3 +35,9 @@ toml = "0.8"
 dirs = "5"
 regex = "1"
 ureq = { version = "2", features = ["json"] }
+
+# Keep line tables in release builds so breadbug can resolve crash frames to
+# file and line. The shipped binaries are stripped after the symbols are
+# published (see ci/publish-symbols.sh), so users do not download them.
+[profile.release]
+debug = "line-tables-only"
