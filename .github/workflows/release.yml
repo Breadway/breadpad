@@ -41,6 +41,17 @@ jobs:
           bash ci/build.sh cargo build --release --locked --target-dir target \
             -p breadpad -p breadman --features breadman/custom-protocol
 
+      # Debug symbols for breadbug, keyed by build-id, taken from the
+      # unstripped binaries (the strip happens in "stage artifacts").
+      - name: publish debug symbols
+        env:
+          # Same public GitHub mirror as the build step, so no Forgejo
+          # credential is needed on the GitHub-hosted runner.
+          BREAD_ECOSYSTEM_URL: https://github.com/Breadway/bread-ecosystem.git
+        run: |
+          set -euo pipefail
+          bash ci/publish-symbols.sh target/release/breadpad target/release/breadman
+
       - name: stage artifacts
         run: |
           set -euo pipefail
