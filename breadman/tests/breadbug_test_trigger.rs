@@ -111,6 +111,7 @@ fn binary_panic_trigger_reports_a_marker() {
     let marker = &panic["params"]["marker"];
     assert_eq!(panic["params"]["app"], "pad");
     assert_eq!(marker["kind"], "panic");
+    assert_eq!(marker["message"], "(message omitted by the app)");
     assert_eq!(marker["app_version"], env!("CARGO_PKG_VERSION"));
     assert!(
         marker["build_id"].as_str().is_some_and(|s| !s.is_empty()),
