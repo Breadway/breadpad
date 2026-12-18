@@ -41,6 +41,17 @@ jobs:
       - name: build
         run: cd src && bash ci/build.sh cargo build --release -p breadpad -p breadman --features breadman/custom-protocol --target-dir target
 
+      - name: capture debug symbols
+        run: |
+          set -euo pipefail
+          mkdir -p symbols
+          cp src/target/release/breadpad src/target/release/breadman symbols/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadpad-dev-symbols
+          path: symbols/
+
       - name: stage artifacts
         run: |
           set -euo pipefail
