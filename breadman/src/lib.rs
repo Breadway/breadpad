@@ -2,6 +2,7 @@
 //! headless CLI paths (`done`, `upcoming --plain`) and calls [`run`] for the
 //! GUI.
 
+mod breadbug;
 mod commands;
 mod state;
 mod theme;
@@ -36,6 +37,11 @@ const UI_READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// runs the whole app inside an isolated, fixed-size headless compositor,
 /// so `(0, 0)` is always the window's own top-left corner).
 pub fn run(initial_view: Option<String>, screenshot: Option<ScreenshotRequest>) {
+    breadbug::enable(
+        "pad",
+        breadbug::options(env!("CARGO_PKG_VERSION")),
+        "BREADMAN_TEST_PANIC_AFTER_TICKS",
+    );
     let cfg = Config::load().unwrap_or_else(|e| {
         tracing::warn!("failed to load config, using defaults: {e}");
         Config::default()
@@ -107,8 +113,14 @@ pub fn run(initial_view: Option<String>, screenshot: Option<ScreenshotRequest>) 
             commands::set_done,
             commands::delete_note,
             commands::notify_ui_ready,
+            commands::report_frontend_error,
             theme::get_theme_css,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running breadman");
+        .build(tauri::generate_context!())
+        .expect("error while running breadman")
+        .run(|_app, event| {
+            if let tauri::RunEvent::MainEventsCleared = event {
+                breadbug::tick();
+            }
+        });
 }

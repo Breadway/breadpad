@@ -15,7 +15,7 @@ breadpad-shared = { path = "../breadpad-shared" }
 bread-screenshots = { git = "https://git.breadway.dev/Breadway/bread-ecosystem", tag = "v0.7.2" }
 # Bread event bus: emit after a real capture/reminder fire. Fail-silent if
 # breadd is down. See EVENTS.md.
-bread-utils = { git = "https://git.breadway.dev/Breadway/bread-ecosystem", tag = "v0.7.2", features = ["bread-client"] }
+bread-utils = { git = "https://git.breadway.dev/Breadway/bread-ecosystem", tag = "v0.8.2", features = ["bread-client", "gtk"] }
 anyhow.workspace = true
 ort.workspace = true
 tracing.workspace = true

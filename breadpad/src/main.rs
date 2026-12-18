@@ -15,6 +15,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Once};
 
+mod breadbug;
 mod listen;
 mod screenshot;
 
@@ -24,13 +25,15 @@ const APP_ID: &str = "pad";
 /// `bread.pad.captured` after a successful quick-capture save. Fire-and-forget:
 /// `BreadClient::emit` is a silent no-op when breadd is down or missing.
 fn emit_captured(id: &str) {
-    BreadClient::connect(APP_ID).emit("bread.pad.captured", serde_json::json!({ "id": id }));
+    BreadClient::connect_without_bug_reporting(APP_ID)
+        .emit("bread.pad.captured", serde_json::json!({ "id": id }));
 }
 
 /// `bread.pad.reminder.due` when `breadpad fire <id>` actually shows a reminder
 /// (the existing systemd-timer hook, not a new daemon). Same fail-silent emit.
 fn emit_reminder_due(id: &str) {
-    BreadClient::connect(APP_ID).emit("bread.pad.reminder.due", serde_json::json!({ "id": id }));
+    BreadClient::connect_without_bug_reporting(APP_ID)
+        .emit("bread.pad.reminder.due", serde_json::json!({ "id": id }));
 }
 
 static ORT_INIT: Once = Once::new();
@@ -207,6 +210,11 @@ mod args {
 }
 
 fn main() -> Result<()> {
+    breadbug::enable(
+        APP_ID,
+        breadbug::strict_options(env!("CARGO_PKG_VERSION")),
+        "BREADPAD_TEST_PANIC_AFTER_TICKS",
+    );
     // Answer help and version before tracing, config loading, the breadd
     // listener or any GTK setup. `--help` used to fall through to a normal
     // capture popup, which looked like a hang and left a process running.
