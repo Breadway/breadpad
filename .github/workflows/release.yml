@@ -6,7 +6,7 @@ name: release-build
 # workflow stays in place until this dual-run has passed a full release cycle.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-rc.*"]
   workflow_dispatch:
     inputs:
       version:
