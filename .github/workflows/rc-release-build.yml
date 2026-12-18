@@ -35,10 +35,23 @@ jobs:
           fi
           bash ci/build.sh cargo build --release --locked -p breadpad -p breadman --features breadman/custom-protocol --target-dir target
 
+      - name: capture debug symbols
+        run: |
+          set -euo pipefail
+          mkdir -p symbols
+          cp target/release/breadpad target/release/breadman symbols/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadpad-symbols
+          path: symbols/
+
       - name: stage artifacts
         run: |
           set -euo pipefail
           mkdir -p dist
+          cp "target/release/breadpad" "dist/breadpad.unstripped"
+          cp "target/release/breadman" "dist/breadman.unstripped"
           cp "target/release/breadpad" "dist/breadpad-x86_64"
           strip "dist/breadpad-x86_64"
           sha256sum "dist/breadpad-x86_64" | awk '{print $1}' > "dist/breadpad-x86_64.sha256"

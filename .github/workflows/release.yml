@@ -56,6 +56,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          cp "target/release/breadpad" "dist/breadpad.unstripped"
+          cp "target/release/breadman" "dist/breadman.unstripped"
           for bin in breadpad breadman; do
             cp "target/release/${bin}" "dist/${bin}-x86_64"
             strip "dist/${bin}-x86_64"
