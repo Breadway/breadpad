@@ -7,7 +7,7 @@ name: dev release build
 # stays on the Forgejo dev-release workflow during the dual-run.
 on:
   push:
-    branches: ['main', 'feature/infra-327-drop-forgejo-dev']
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
