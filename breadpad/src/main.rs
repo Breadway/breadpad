@@ -781,13 +781,8 @@ fn run_popup(
 }
 
 fn get_active_workspace() -> Option<String> {
-    // Use hyprctl via CLI since the async API would require a runtime here
-    let out = std::process::Command::new("hyprctl")
-        .args(["activeworkspace", "-j"])
-        .output()
-        .ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    val.get("id").and_then(|v| v.as_i64()).map(|id| id.to_string())
+    let active = bread_utils::hypr::request_json("j/activeworkspace")?;
+    active["id"].as_i64().map(|id| id.to_string())
 }
 
 fn build_window(
