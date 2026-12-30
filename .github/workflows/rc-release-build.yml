@@ -34,12 +34,14 @@ jobs:
             exit 1
           fi
           bash ci/build.sh cargo build --release --locked -p breadpad -p breadman --features breadman/custom-protocol --target-dir target
+          # On its own: built together with the windows it would get GTK too.
+          bash ci/build.sh cargo build --release --locked -p breadpadd --target-dir target
 
       - name: capture debug symbols
         run: |
           set -euo pipefail
           mkdir -p symbols
-          cp target/release/breadpad target/release/breadman symbols/
+          cp target/release/breadpad target/release/breadpadd target/release/breadman symbols/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -58,6 +60,11 @@ jobs:
           cp "target/release/breadman" "dist/breadman-x86_64"
           strip "dist/breadman-x86_64"
           sha256sum "dist/breadman-x86_64" | awk '{print $1}' > "dist/breadman-x86_64.sha256"
+          cp "target/release/breadpadd" "dist/breadpadd.unstripped"
+          cp "target/release/breadpadd" "dist/breadpadd-x86_64"
+          strip "dist/breadpadd-x86_64"
+          sha256sum "dist/breadpadd-x86_64" | awk '{print $1}' > "dist/breadpadd-x86_64.sha256"
+          cp "contrib/breadpadd.service" dist/
           cp "breadpad.example.toml" dist/
           cp "LICENSE" dist/
           cp "bakery.toml" dist/

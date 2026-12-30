@@ -1,10 +1,14 @@
 name = "breadpad"
 description = "Quick-capture scratchpad and note viewer with AI classification"
-binaries = ["breadpad", "breadman"]
+binaries = ["breadpad", "breadpadd", "breadman"]
 system_deps = ["gtk4", "gtk4-layer-shell", "webkit2gtk-4.1"]
 optional_system_deps = ["rocm-hip-runtime", "ollama", "hyprland"]
 bread_deps = []
 license_file = "LICENSE"
+
+[[service]]
+unit = "breadpadd.service"
+enable = true
 
 [config]
 dir = "~/.config/breadpad"
@@ -13,4 +17,5 @@ example = "breadpad.example.toml"
 [install]
 post_install = [
     "mkdir -p ~/.local/share/breadpad/model",
+    "systemctl --user is-active --quiet breadpadd || systemctl --user start breadpadd",
 ]

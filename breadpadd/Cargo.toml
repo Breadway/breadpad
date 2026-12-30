@@ -1,0 +1,18 @@
+[package]
+name = "breadpadd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Without the default features there is no GTK in it.
+breadpad-shared = { path = "../breadpad-shared", default-features = false }
+anyhow.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

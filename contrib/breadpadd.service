@@ -1,0 +1,15 @@
+[Unit]
+Description=Notes and reminders for the panels of Bread OS
+# Reminders that were missed are shown at once, which needs a desktop.
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/breadpadd
+Restart=on-failure
+RestartSec=2
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=graphical-session.target

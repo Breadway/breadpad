@@ -5,6 +5,7 @@ pub mod config;
 pub mod parser;
 pub mod scheduler;
 pub mod store;
+#[cfg(feature = "gtk")]
 pub mod theme;
 pub mod types;
 pub mod util;

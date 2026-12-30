@@ -2,6 +2,7 @@
 members = [
     "breadpad-shared",
     "breadpad",
+    "breadpadd",
     "breadman",
     "breadpad-test",
 ]
