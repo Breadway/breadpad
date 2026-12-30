@@ -9,6 +9,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
+    sync::{Condvar, Mutex},
     thread,
     time::Duration,
 };
@@ -17,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use breadpad_shared::{
     config::Config,
     parser::parse_rule_based,
-    scheduler::Scheduler,
+    scheduler::{Scheduler, snooze},
     store::Store,
     types::{Note, NoteType, RecurrenceRule},
 };
@@ -32,20 +33,72 @@ const PROTOCOL: u32 = 1;
 const LONGEST: u64 = 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(10);
 
+/// How long a reminder waits for a panel that is still starting.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The panels that show reminders. Each has a connection that stays open.
+#[derive(Default)]
+pub struct Followers {
+    all: Mutex<Vec<UnixStream>>,
+    came: Condvar,
+}
+
+impl Followers {
+    fn add(&self, stream: UnixStream) {
+        self.all.lock().unwrap_or_else(|e| e.into_inner()).push(stream);
+        self.came.notify_all();
+    }
+
+    /// Returns how many were told. One that is gone is forgotten.
+    fn tell(&self, what: &Value, patience: Duration) -> usize {
+        let line = format!("{what}\n");
+        let all = self.all.lock().unwrap_or_else(|e| e.into_inner());
+        let told = self.came.wait_timeout_while(all, patience, |all| {
+            all.retain_mut(|stream| stream.write_all(line.as_bytes()).is_ok());
+            all.is_empty()
+        });
+        told.unwrap_or_else(|e| e.into_inner()).0.len()
+    }
+}
+
+/// Only Knead has a panel that will come if it is not there yet.
+fn patience() -> Duration {
+    if std::env::var_os("KNEAD_SOCKET").is_some() {
+        PATIENCE
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// What a panel needs to show a reminder.
+fn due(note: &Note, at: DateTime<Utc>, cfg: &Config) -> Value {
+    let snooze = cfg.settings.snooze_options.iter().filter_map(|key| {
+        let (label, until) = snooze(key, &cfg.reminders.default_morning)?;
+        Some(json!({ "label": label, "until": until }))
+    });
+    json!({ "event": "due", "note": note, "at": at, "snooze": snooze.collect::<Vec<_>>() })
+}
+
 /// Call only while holding the lock: an old socket is replaced.
-pub fn run(path: &Path, store: Store, timers: &dyn Timers) -> Result<()> {
+pub fn bind(path: &Path) -> Result<UnixListener> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
     }
     let listener = UnixListener::bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+pub fn run(listener: &UnixListener, store: &Store, timers: &dyn Timers) {
+    let followers = Followers::default();
+    let followers = &followers;
     thread::scope(|scope| {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
                     let store = store.clone();
-                    scope.spawn(move || drop(talk(stream, &store, timers)));
+                    scope.spawn(move || drop(talk(stream, &store, timers, followers)));
                 }
                 Err(e) => {
                     tracing::warn!("accept: {e}");
@@ -54,10 +107,14 @@ pub fn run(path: &Path, store: Store, timers: &dyn Timers) -> Result<()> {
             }
         }
     });
-    Ok(())
 }
 
-fn talk(mut stream: UnixStream, store: &Store, timers: &dyn Timers) -> io::Result<()> {
+fn talk(
+    mut stream: UnixStream,
+    store: &Store,
+    timers: &dyn Timers,
+    followers: &Followers,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(IDLE))?;
     stream.set_write_timeout(Some(IDLE))?;
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -68,10 +125,16 @@ fn talk(mut stream: UnixStream, store: &Store, timers: &dyn Timers) -> io::Resul
             return Ok(());
         }
         let whole = line.ends_with(b"\n") || (line.len() as u64) < LONGEST;
-        let said = match serde_json::from_slice(&line) {
+        let request = serde_json::from_slice::<Value>(&line);
+        if request.as_ref().is_ok_and(|r| r["type"] == "follow") {
+            stream.write_all(b"{\"ok\":true}\n")?;
+            followers.add(stream);
+            return Ok(());
+        }
+        let said = match request {
             Ok(request) if whole => Config::load().and_then(|cfg| {
                 let store = store.clone().with_calendar_if_enabled(&cfg);
-                answer(&request, &store, &cfg, timers)
+                answer(&request, &store, &cfg, timers, followers)
             }),
             _ => Err(anyhow::anyhow!("this is not a request")),
         };
@@ -131,7 +194,13 @@ fn remind(note: &Note, timers: &dyn Timers) -> Value {
     }
 }
 
-fn answer(request: &Value, store: &Store, cfg: &Config, timers: &dyn Timers) -> Result<Value> {
+fn answer(
+    request: &Value,
+    store: &Store,
+    cfg: &Config,
+    timers: &dyn Timers,
+    followers: &Followers,
+) -> Result<Value> {
     let morning = &cfg.reminders.default_morning;
     let find = || {
         let id = request["id"].as_str().context("\"id\" is missing")?;
@@ -180,6 +249,13 @@ fn answer(request: &Value, store: &Store, cfg: &Config, timers: &dyn Timers) -> 
             store.update_note(&note)?;
             Ok(remind(&note, timers))
         }
+        // From `breadpad fire`, which shows it itself if nobody here does.
+        "due" => {
+            let note = find()?;
+            let at = time(&request["at"])?.or(note.effective_time());
+            let what = due(&note, at.unwrap_or_else(Utc::now), cfg);
+            Ok(json!({ "ok": true, "shown": followers.tell(&what, patience()) }))
+        }
         "delete" => {
             let note = find()?;
             store.delete_note(&note.id)?;
@@ -209,11 +285,39 @@ mod tests {
     }
 
     #[test]
+    fn those_that_follow_are_told() {
+        let note = Note::new("tea".into(), NoteType::Reminder, None);
+        let what = due(&note, Utc::now(), &Config::default());
+        assert_eq!(what["note"]["body"], "tea");
+        assert_eq!(what["snooze"][0]["label"], "15 minutes");
+        assert_eq!(what["snooze"].as_array().unwrap().len(), 3);
+
+        let followers = Followers::default();
+        assert_eq!(followers.tell(&what, Duration::ZERO), 0);
+        let (gone, stream) = UnixStream::pair().unwrap();
+        followers.add(stream);
+        drop(gone);
+        assert_eq!(followers.tell(&what, Duration::ZERO), 0);
+
+        // One that comes a little later still gets it.
+        let (panel, stream) = UnixStream::pair().unwrap();
+        thread::scope(|scope| {
+            let told = scope.spawn(|| followers.tell(&what, Duration::from_secs(20)));
+            thread::sleep(Duration::from_millis(50));
+            followers.add(stream);
+            assert_eq!(told.join().unwrap(), 1);
+        });
+        let mut line = String::new();
+        BufReader::new(panel).read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), what);
+    }
+
+    #[test]
     fn a_note_from_beginning_to_end() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::from_dir(folder.path()).unwrap();
         let (cfg, timers) = (Config::default(), Noted::default());
-        let ask = |request: Value| answer(&request, &store, &cfg, &timers);
+        let ask = |request: Value| answer(&request, &store, &cfg, &timers, &Followers::default());
         let last = || timers.0.lock().unwrap().last().cloned().unwrap_or_default();
 
         assert_eq!(ask(json!({ "type": "hello" })).unwrap()["protocol"], 1);
