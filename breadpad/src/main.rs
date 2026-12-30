@@ -4,7 +4,7 @@ use breadpad_shared::{
     classifier::Classifier,
     config::Config,
     parser::parse_rule_based,
-    scheduler::Scheduler,
+    scheduler::{snooze, Scheduler},
     store::Store,
     types::{Note, NoteType},
 };
@@ -433,6 +433,9 @@ fn cmd_fire(id: &str, cfg: &Config) -> Result<()> {
         }
     }
 
+    if shown_by_panel(&note) {
+        return Ok(());
+    }
     run_reminder_window(note, cfg, None)
 }
 
@@ -461,36 +464,21 @@ fn run_reminder_window(
     Ok(())
 }
 
-fn humanize_snooze(s: &str) -> &str {
-    match s {
-        "15m" => "15 minutes",
-        "1h" => "1 hour",
-        "tomorrow_morning" => "Tomorrow morning",
-        other => other,
-    }
-}
-
-fn resolve_snooze(key: &str, cfg: &Config) -> Option<chrono::DateTime<chrono::Utc>> {
-    let now = chrono::Utc::now();
-    match key {
-        "15m" => Some(now + chrono::Duration::minutes(15)),
-        "1h" => Some(now + chrono::Duration::hours(1)),
-        "tomorrow_morning" => {
-            let local = chrono::Local::now();
-            let parts: Vec<u32> = cfg
-                .reminders
-                .default_morning
-                .split(':')
-                .filter_map(|s| s.parse().ok())
-                .collect();
-            let h = parts.first().copied().unwrap_or(8);
-            let m = parts.get(1).copied().unwrap_or(0);
-            let tomorrow = local.date_naive() + chrono::Duration::days(1);
-            let naive = tomorrow.and_hms_opt(h, m, 0)?;
-            Some(breadpad_shared::util::local_naive_to_utc(naive))
-        }
-        _ => None,
-    }
+/// Let a panel that follows breadpadd show it. Returns whether one does.
+fn shown_by_panel(note: &Note) -> bool {
+    use std::io::{BufRead, BufReader, Write};
+    let ask = || {
+        let folder = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+        let mut stream = std::os::unix::net::UnixStream::connect(folder.join("breadpad.sock")).ok()?;
+        // breadpadd may wait a while for a panel that is still starting.
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).ok()?;
+        let request = serde_json::json!({ "type": "due", "id": note.id, "at": note.effective_time() });
+        stream.write_all(format!("{request}\n").as_bytes()).ok()?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).ok()?;
+        serde_json::from_str::<serde_json::Value>(&line).ok()?["shown"].as_u64()
+    };
+    ask().is_some_and(|shown| shown > 0)
 }
 
 fn build_reminder_window(
@@ -628,15 +616,17 @@ fn build_reminder_window(
     };
 
     for opt in &cfg.settings.snooze_options {
-        let label = humanize_snooze(opt).to_string();
-        let btn = snooze_option_row(&label);
+        let Some((label, _)) = snooze(opt, &cfg.reminders.default_morning) else {
+            continue;
+        };
+        let btn = snooze_option_row(label);
         let key = opt.clone();
         let note_c = note.clone();
         let cfg_c = cfg.clone();
         let win_c = window.clone();
         let popover_c = snooze_popover.clone();
         btn.connect_clicked(move |_| {
-            if let Some(until) = resolve_snooze(&key, &cfg_c) {
+            if let Some((_, until)) = snooze(&key, &cfg_c.reminders.default_morning) {
                 if let Ok(store) = Store::new().map(|s| s.with_calendar_if_enabled(&cfg_c)) {
                     let mut updated = note_c.as_ref().clone();
                     updated.snoozed_until = Some(until);

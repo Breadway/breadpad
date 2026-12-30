@@ -35,8 +35,11 @@ fn main() -> Result<()> {
     lock.try_lock().context("breadpadd is already running")?;
 
     let store = Store::new()?;
+    // First, since reminders that were missed are shown through it.
+    let listener = serve::bind(&runtime.join("breadpad.sock"))?;
     if let Err(e) = reminders::set_again(&store, &Config::load()?, &runtime) {
         tracing::error!("reminders could not be set again: {e:#}");
     }
-    serve::run(&runtime.join("breadpad.sock"), store, &reminders::Systemd)
+    serve::run(&listener, &store, &reminders::Systemd);
+    Ok(())
 }

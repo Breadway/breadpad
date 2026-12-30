@@ -15,6 +15,12 @@ and read one line for each. A connection can be used again, and is closed after
 | `{"type":"done","id":"...","done":true}` | `note` |
 | `{"type":"snooze","id":"...","until":"..."}` | `note` |
 | `{"type":"delete","id":"..."}` | |
+| `{"type":"follow"}` | Then a line for each reminder that goes off, for as long as the connection is open |
+
+After `follow`, a reminder that goes off comes as
+`{"event":"due","note":{},"at":"...","snooze":[{"label":"1 hour","until":"..."}]}`.
+Whoever follows has to show it, since breadpad's own window then stays away. A
+note that repeats has its next `time` already, and `at` is when it was due.
 
 A note is as it is in `notes.jsonl`, where its kind is called `type`. Times are
 as in RFC 3339, such as `2026-12-30T09:00:00Z`.

@@ -51,6 +51,22 @@ impl Scheduler {
     }
 }
 
+/// One of the choices in `snooze_options`: what it is called, and until when.
+pub fn snooze(key: &str, default_morning: &str) -> Option<(&'static str, DateTime<Utc>)> {
+    let now = Utc::now();
+    match key {
+        "15m" => Some(("15 minutes", now + Duration::minutes(15))),
+        "1h" => Some(("1 hour", now + Duration::hours(1))),
+        "tomorrow_morning" => {
+            let morning = NaiveTime::parse_from_str(default_morning, "%H:%M").ok();
+            let morning = morning.or(NaiveTime::from_hms_opt(8, 0, 0))?;
+            let tomorrow = Local::now().date_naive() + Duration::days(1);
+            Some(("Tomorrow morning", local_naive_to_utc(tomorrow.and_time(morning))))
+        }
+        _ => None,
+    }
+}
+
 fn timer_unit_name(id: &str) -> String {
     format!("breadpad-reminder-{}.timer", id)
 }

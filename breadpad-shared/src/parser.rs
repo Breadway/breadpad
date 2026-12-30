@@ -45,7 +45,7 @@ fn patterns() -> &'static Patterns {
         tomorrow: Regex::new(r"(?i)\btomorrow(?:\s+morning|\s+evening|\s+afternoon)?").unwrap(),
         // Only full names: "sun" and "sat" are ordinary words. The first group
         // is there to leave out days that are not meant as a date.
-        weekday: Regex::new(r"(?i)\b(?:(last|every|since)\s+|(?:on|next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b").unwrap(),
+        weekday: Regex::new(r"(?i)\b(?:(last|every|since|for|from|until|before|after|of|the)\s+|(?:on|next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b").unwrap(),
         in_days: Regex::new(r"(?i)\bin\s+(\d{1,4})\s+(day|week)s?\b").unwrap(),
         today: Regex::new(r"(?i)\btoday\b").unwrap(),
         later_half: Regex::new(r"(?i)\b(?:tonight|evening|afternoon)\b").unwrap(),
@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn what_is_no_time_stays_text() {
-        for text in ["at 25:00", "at 9:75", "look at 1000 things", "at 5th avenue", "the photos from last monday", "sun hat"] {
+        for text in ["at 25:00", "at 9:75", "look at 1000 things", "at 5th avenue", "the photos from last monday", "ask about the table for saturday", "sun hat"] {
             assert_eq!(read(text).2, None, "{text}");
             assert_eq!(read(text).0, text);
         }
