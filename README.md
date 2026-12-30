@@ -7,6 +7,7 @@ Two entry points, one binary, one shared workspace:
 | Binary | Purpose |
 |--------|---------|
 | `breadpad` | Layer-shell capture popup: type a note, press Enter, done |
+| `breadpadd` | Notes and reminders for bread-shell and other panels, without a window. See [PROTOCOL.md](PROTOCOL.md) |
 | `breadman` | Full note viewer and manager (Tauri 2 + Svelte) |
 
 ---

@@ -425,3 +425,41 @@ fn update_writes_atomically_via_rename() {
     assert_eq!(loaded.len(), 10);
     assert!(loaded.iter().any(|n| n.body == "modified"));
 }
+
+// ---- several writers ----
+
+#[test]
+fn lines_that_are_no_notes_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::from_dir(dir.path()).unwrap();
+    let path = dir.path().join("notes.jsonl");
+    std::fs::write(&path, "{\"from\":\"a newer version\"}\n").unwrap();
+    let mut note = Note::new("one".into(), NoteType::Note, None);
+    store.save_note(&note).unwrap();
+    note.body = "two".into();
+    store.update_note(&note).unwrap();
+    store.delete_note(&note.id).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"from\":\"a newer version\"}\n");
+}
+
+#[test]
+fn nothing_is_lost_between_writers() {
+    let dir = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                // A store of its own, as another program would have.
+                let store = Store::from_dir(dir.path()).unwrap();
+                for _ in 0..25 {
+                    let mut note = Note::new("x".into(), NoteType::Todo, None);
+                    store.save_note(&note).unwrap();
+                    note.mark_done();
+                    store.update_note(&note).unwrap();
+                }
+            });
+        }
+    });
+    let all = Store::from_dir(dir.path()).unwrap().load_all().unwrap();
+    assert_eq!(all.len(), 200);
+    assert!(all.iter().all(|n| n.done));
+}

@@ -10,7 +10,10 @@ struct Patterns {
     in_duration: Regex,
     in_duration_word: Regex,
     tomorrow: Regex,
-    next_weekday: Regex,
+    weekday: Regex,
+    in_days: Regex,
+    today: Regex,
+    later_half: Regex,
     tonight: Regex,
     every_weekdays: Regex,
     every_weekday: Regex,
@@ -29,14 +32,23 @@ fn patterns() -> &'static Patterns {
             r"(?i)\b(\d{4})-(\d{2})-(\d{2})(?:[ t](\d{1,2}):(\d{2}))?\b",
         )
         .unwrap(),
-        at_time: Regex::new(r"(?i)\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?").unwrap(),
+        // Only hours and minutes that a clock has.
+        at_time: Regex::new(
+            r"(?i)\bat\s+([01]?\d|2[0-3])(?::([0-5]\d))?\s*(am|pm)?\b(?:[^:\d]|:\D|$)",
+        )
+        .unwrap(),
         in_duration: Regex::new(r"(?i)\bin\s+(\d+)\s+(second|minute|hour|day|week)s?").unwrap(),
         // Word-form durations: "in an hour", "in a couple of hours", "in half an hour"
         in_duration_word: Regex::new(
             r"(?i)\bin\s+(?:an?\s+hour|a\s+couple\s+of\s+hours?|a\s+few\s+hours?|half\s+an?\s+hour|an?\s+minutes?|a\s+couple\s+of\s+minutes?)"
         ).unwrap(),
         tomorrow: Regex::new(r"(?i)\btomorrow(?:\s+morning|\s+evening|\s+afternoon)?").unwrap(),
-        next_weekday: Regex::new(r"(?i)\bnext\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)").unwrap(),
+        // Only full names: "sun" and "sat" are ordinary words. The first group
+        // is there to leave out days that are not meant as a date.
+        weekday: Regex::new(r"(?i)\b(?:(last|every|since)\s+|(?:on|next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b").unwrap(),
+        in_days: Regex::new(r"(?i)\bin\s+(\d{1,4})\s+(day|week)s?\b").unwrap(),
+        today: Regex::new(r"(?i)\btoday\b").unwrap(),
+        later_half: Regex::new(r"(?i)\b(?:tonight|evening|afternoon)\b").unwrap(),
         // "tonight" or "this evening": maps to a fixed 21:00 anchor
         tonight: Regex::new(r"(?i)\b(?:tonight|this\s+evening)\b").unwrap(),
         // "every weekday [at H:MM|morning|afternoon|evening]" → Mon–Fri RRULE
@@ -220,6 +232,32 @@ fn next_occurrence_of_weekday(wd: Weekday, time: NaiveTime) -> DateTime<Utc> {
     local_naive_to_utc(naive)
 }
 
+/// The day that is named next to a time, such as "tomorrow at 9", and the words
+/// that name it. `t` is needed since a weekday may be today, but only later on.
+fn named_day<'a>(p: &Patterns, text: &'a str, t: NaiveTime) -> Option<(NaiveDate, &'a str)> {
+    let today = Local::now().date_naive();
+    if let Some(m) = p.tomorrow.find(text) {
+        return Some((today + Duration::days(1), m.as_str()));
+    }
+    if let Some(caps) = p.in_days.captures(text) {
+        let n: i64 = caps[1].parse().ok()?;
+        let each = if caps[2].eq_ignore_ascii_case("week") { 7 } else { 1 };
+        return Some((today + Duration::days(n * each), caps.get(0)?.as_str()));
+    }
+    if let Some((wd, words)) = named_weekday(p, text) {
+        let next: DateTime<Local> = next_occurrence_of_weekday(wd, t).into();
+        return Some((next.date_naive(), words));
+    }
+    let m = p.today.find(text).or_else(|| p.tonight.find(text))?;
+    // Too late for today, so it can only mean the next one.
+    (Local::now().time() < t).then_some((today, m.as_str()))
+}
+
+fn named_weekday<'a>(p: &Patterns, text: &'a str) -> Option<(Weekday, &'a str)> {
+    let caps = p.weekday.captures_iter(text).find(|c| c.get(1).is_none())?;
+    Some((weekday_from_str(&caps[2]), caps.get(0)?.as_str()))
+}
+
 pub fn parse_rule_based(text: &str, default_morning: &str) -> ClassificationResult {
     let p = patterns();
     let morning_time =
@@ -310,20 +348,29 @@ pub fn parse_rule_based(text: &str, default_morning: &str) -> ClassificationResu
     // One-off: at <time>
     if extracted_time.is_none() {
         if let Some(caps) = p.at_time.captures(text) {
-            let t = parse_time_of_day(
+            let mut t = parse_time_of_day(
                 caps.get(1).unwrap().as_str(),
                 caps.get(2).map(|x| x.as_str()),
                 caps.get(3).map(|x| x.as_str()),
             );
+            // "Tonight at 8" is not in the morning.
+            if caps.get(3).is_none() && (1..12).contains(&t.hour()) && p.later_half.is_match(text) {
+                t += Duration::hours(12);
+            }
+            let from = caps.get(0).unwrap().start();
+            let to = (1..=3).rev().find_map(|n| caps.get(n)).unwrap().end();
+            cleaned = cleaned.replacen(&text[from..to], "", 1);
             let local = Local::now();
-            let naive = if local.time() < t {
-                local.date_naive().and_time(t)
-            } else {
-                (local.date_naive() + Duration::days(1)).and_time(t)
+            let day = match named_day(p, text, t) {
+                Some((day, words)) => {
+                    cleaned = cleaned.replacen(words, "", 1);
+                    day
+                }
+                None if local.time() < t => local.date_naive(),
+                None => local.date_naive() + Duration::days(1),
             };
-            extracted_time = Some(local_naive_to_utc(naive));
-            let full_match = caps.get(0).unwrap().as_str();
-            cleaned = cleaned.replacen(full_match, "", 1).trim().to_string();
+            extracted_time = Some(local_naive_to_utc(day.and_time(t)));
+            cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
         }
         // One-off: in <n> minutes/hours/days
         else if let Some(caps) = p.in_duration.captures(text) {
@@ -375,12 +422,10 @@ pub fn parse_rule_based(text: &str, default_morning: &str) -> ClassificationResu
             extracted_time = Some(local_naive_to_utc(target));
             cleaned = cleaned.replacen(m.as_str(), "", 1).trim().to_string();
         }
-        // One-off: next <weekday>
-        else if let Some(caps) = p.next_weekday.captures(text) {
-            let wd = weekday_from_str(caps.get(1).unwrap().as_str());
+        // One-off: [on|next] <weekday>
+        else if let Some((wd, words)) = named_weekday(p, text) {
             extracted_time = Some(next_occurrence_of_weekday(wd, morning_time));
-            let full_match = caps.get(0).unwrap().as_str();
-            cleaned = cleaned.replacen(full_match, "", 1).trim().to_string();
+            cleaned = cleaned.replacen(words, "", 1).trim().to_string();
         }
         // One-off: "tonight" / "this evening"; anchors to 21:00
         else if let Some(m) = p.tonight.find(text) {
@@ -524,6 +569,56 @@ fn infer_type(text: &str, has_time: bool, has_rrule: bool) -> NoteType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(text: &str) -> (String, NoteType, Option<DateTime<Local>>) {
+        let read = parse_rule_based(text, "08:00");
+        (read.body, read.note_type, read.time.map(Into::into))
+    }
+
+    #[test]
+    fn a_named_day_goes_with_the_time() {
+        let today = Local::now().date_naive();
+        let clock = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        // Early and late, so that one of them is always still to come today.
+        for (text, body, days, t) in [
+            ("dentist tomorrow at 23:59", "dentist", 1, clock(23, 59)),
+            ("dentist tomorrow at 0:01", "dentist", 1, clock(0, 1)),
+            ("call mum at 9am tomorrow", "call mum", 1, clock(9, 0)),
+            ("tomorrow evening at 7 eat", "eat", 1, clock(19, 0)),
+            ("pay rent in 3 days at 10", "pay rent", 3, clock(10, 0)),
+        ] {
+            let (said, kind, time) = read(text);
+            let time = time.expect(text);
+            assert_eq!((said.as_str(), kind), (body, NoteType::Reminder), "{text}");
+            assert_eq!(time.date_naive(), today + Duration::days(days), "{text}");
+            assert_eq!(time.time(), t, "{text}");
+        }
+        assert_eq!(read("film tonight at 8").2.unwrap().time(), clock(20, 0));
+    }
+
+    #[test]
+    fn weekdays_need_no_next() {
+        for (text, body, wd) in [
+            ("bins on monday", "bins", Weekday::Mon),
+            ("film saturday at 20:15", "film", Weekday::Sat),
+            ("next friday at 9 call bob", "call bob", Weekday::Fri),
+        ] {
+            let (said, kind, time) = read(text);
+            assert_eq!((said.as_str(), kind), (body, NoteType::Reminder), "{text}");
+            let time = time.expect(text);
+            assert_eq!(time.weekday(), wd, "{text}");
+            assert!(time > Local::now(), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_is_no_time_stays_text() {
+        for text in ["at 25:00", "at 9:75", "look at 1000 things", "at 5th avenue", "the photos from last monday", "sun hat"] {
+            assert_eq!(read(text).2, None, "{text}");
+            assert_eq!(read(text).0, text);
+        }
+    }
+
     use chrono::{Datelike, Local, Timelike, Utc};
 
     fn p(text: &str) -> ClassificationResult {

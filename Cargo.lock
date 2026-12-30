@@ -532,6 +532,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "breadpadd"
+version = "0.6.1"
+dependencies = [
+ "anyhow",
+ "breadpad-shared",
+ "chrono",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "brotli"
 version = "8.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

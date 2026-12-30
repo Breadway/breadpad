@@ -39,13 +39,18 @@ jobs:
           rm -rf "${ECOSYSTEM_CI_DIR}"
 
       - name: build
-        run: cd src && bash ci/build.sh cargo build --release -p breadpad -p breadman --features breadman/custom-protocol --target-dir target
+        run: |
+          set -euo pipefail
+          cd src
+          bash ci/build.sh cargo build --release -p breadpad -p breadman --features breadman/custom-protocol --target-dir target
+          # On its own: built together with the windows it would get GTK too.
+          bash ci/build.sh cargo build --release -p breadpadd --target-dir target
 
       - name: capture debug symbols
         run: |
           set -euo pipefail
           mkdir -p symbols
-          cp src/target/release/breadpad src/target/release/breadman symbols/
+          cp src/target/release/breadpad src/target/release/breadpadd src/target/release/breadman symbols/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -62,6 +67,10 @@ jobs:
           cp "src/target/release/breadman" "dist/breadman-x86_64"
           strip "dist/breadman-x86_64"
           sha256sum "dist/breadman-x86_64" | awk '{print $1}' > "dist/breadman-x86_64.sha256"
+          cp "src/target/release/breadpadd" "dist/breadpadd-x86_64"
+          strip "dist/breadpadd-x86_64"
+          sha256sum "dist/breadpadd-x86_64" | awk '{print $1}' > "dist/breadpadd-x86_64.sha256"
+          cp "src/contrib/breadpadd.service" dist/
           cp "src/breadpad.example.toml" dist/
           cp "src/LICENSE" dist/
           cp "src/bakery.toml" dist/
