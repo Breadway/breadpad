@@ -5,3 +5,4 @@ webkit2gtk-4.1
 libsoup3
 nodejs
 pnpm
+cargo-about

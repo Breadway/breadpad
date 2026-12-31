@@ -46,6 +46,14 @@ jobs:
       # Unstripped copies are staged as .unstripped release assets;
       # the hestia publisher publishes symbols from them (the symbol
       # store is host-local and cannot be written from here).
+      - name: generate third-party notices
+        run: |
+          set -euo pipefail
+          bash ci/build.sh cargo about generate --locked --config about.toml --output-file THIRD_PARTY_NOTICES.txt about.hbs
+          python3 scripts/generate-npm-notices.py /tmp/npm-notices.txt breadman/ui
+          printf '\n' >> THIRD_PARTY_NOTICES.txt
+          cat /tmp/npm-notices.txt >> THIRD_PARTY_NOTICES.txt
+
       - name: stage artifacts
         run: |
           set -euo pipefail
@@ -59,6 +67,8 @@ jobs:
             sha256sum "dist/${bin}-x86_64" | awk '{print $1}' > "dist/${bin}-x86_64.sha256"
           done
           cp breadpad.example.toml bakery.toml contrib/breadpadd.service dist/
+          cp "LICENSE" dist/
+          cp "THIRD_PARTY_NOTICES.txt" dist/
 
       - uses: actions/upload-artifact@v4
         with:
