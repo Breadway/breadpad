@@ -1,99 +1,21 @@
-name: release-build
+name: release build
 
-# GitHub-hosted half of the release (INFRA-327): build plus a GitHub Release.
-# The bakery publish to dl.breadway.dev stays on the Forgejo release workflow,
-# which owns the signing key and the published directory. The Forgejo release
-# workflow stays in place until this dual-run has passed a full release cycle.
 on:
   push:
-    tags: ["v*", "!v*-rc.*"]
+    tags: ['v*', '!v*-rc.*']
   workflow_dispatch:
     inputs:
       version:
-        description: "Label for the workflow artifacts (no tag is created)"
-        required: true
-        default: "manual"
+        description: "Release version for a manual run (X.Y.Z)"
+        default: ""
 
 permissions:
   contents: write
+  packages: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: build in the shared CI container
-        env:
-          # The pinned bread-ecosystem rev is cloned from the public GitHub
-          # mirror, so no Forgejo credential is needed.
-          BREAD_ECOSYSTEM_URL: https://github.com/Breadway/bread-ecosystem.git
-        run: |
-          set -euo pipefail
-          if [ ! -f ci/build.sh ]; then
-            echo "::error::ci/build.sh is missing; bakery release builds must go through the shared CI wrapper"
-            exit 1
-          fi
-          # --target-dir keeps the release binaries in the checkout.
-          # bread-ecosystem's copy-artifacts.sh skips a profile directory
-          # without a deps/ subdirectory, so the default shared-cache build
-          # leaves nothing under target/release here (reproduced 2026-12-10).
-          bash ci/build.sh cargo build --release --locked --target-dir target \
-            -p breadpad -p breadman --features breadman/custom-protocol
-          # On its own: built together with the windows it would get GTK too.
-          bash ci/build.sh cargo build --release --locked -p breadpadd --target-dir target
-
-      # Unstripped copies are staged as .unstripped release assets;
-      # the hestia publisher publishes symbols from them (the symbol
-      # store is host-local and cannot be written from here).
-      - name: generate third-party notices
-        run: |
-          set -euo pipefail
-          bash ci/build.sh cargo about generate --locked --config about.toml --output-file THIRD_PARTY_NOTICES.txt about.hbs
-          python3 scripts/generate-npm-notices.py /tmp/npm-notices.txt breadman/ui
-          printf '\n' >> THIRD_PARTY_NOTICES.txt
-          cat /tmp/npm-notices.txt >> THIRD_PARTY_NOTICES.txt
-
-      - name: stage artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp "target/release/breadpad" "dist/breadpad.unstripped"
-          cp "target/release/breadman" "dist/breadman.unstripped"
-          cp "target/release/breadpadd" "dist/breadpadd.unstripped"
-          for bin in breadpad breadpadd breadman; do
-            cp "target/release/${bin}" "dist/${bin}-x86_64"
-            strip "dist/${bin}-x86_64"
-            sha256sum "dist/${bin}-x86_64" | awk '{print $1}' > "dist/${bin}-x86_64.sha256"
-          done
-          cp breadpad.example.toml bakery.toml contrib/breadpadd.service dist/
-          cp "LICENSE" dist/
-          cp "THIRD_PARTY_NOTICES.txt" dist/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: breadpad-binaries
-          path: dist/
-
-  github-release:
-    # The self-hosted GitHub runners were retired on 2026-12-18 (INFRA-32), so
-    # the GitHub side only publishes the built binaries as a GitHub Release.
-    # The bakery publish to dl.breadway.dev stays on the Forgejo release
-    # workflow, which owns /srv/breadway-dl and the signing key.
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: breadpad-binaries
-          path: dist
-
-      - name: publish the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "breadpad ${GITHUB_REF_NAME}" --generate-notes 2>/dev/null || true
-          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+  release:
+    uses: Breadway/ci/.github/workflows/release.yml@v5
+    with:
+      track: stable
+      version: ${{ inputs.version }}

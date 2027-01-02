@@ -1,85 +1,21 @@
 name: beta release build
 
-# GitHub-hosted build half of the beta (rc) track (INFRA-327):
-# builds the locked binaries on ubuntu-latest and publishes a
-# GitHub Release. The bakery publish (copy to dl.breadway.dev,
-# signed index) stays on the Forgejo workflow during the dual-run;
-# it owns the signing key and the published directory.
 on:
   push:
-    tags: ["v*-rc.*"]
+    tags: ['v*-rc.*']
   workflow_dispatch:
     inputs:
       version:
-        description: "Label for the workflow artifacts (no tag is created)"
-        required: true
-        default: "manual"
+        description: "Beta version for a manual run (X.Y.Z-rc.N)"
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
+  packages: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: build in the shared CI container
-        env:
-          BREAD_ECOSYSTEM_URL: https://github.com/Breadway/bread-ecosystem.git
-        run: |
-          set -euo pipefail
-          if [ ! -f ci/build.sh ]; then
-            echo "::error::ci/build.sh is missing; bakery release builds must go through the shared CI wrapper"
-            exit 1
-          fi
-          bash ci/build.sh cargo build --release --locked -p breadpad -p breadman --features breadman/custom-protocol --target-dir target
-          # On its own: built together with the windows it would get GTK too.
-          bash ci/build.sh cargo build --release --locked -p breadpadd --target-dir target
-
-      - name: capture debug symbols
-        run: |
-          set -euo pipefail
-          mkdir -p symbols
-          cp target/release/breadpad target/release/breadpadd target/release/breadman symbols/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: breadpad-symbols
-          path: symbols/
-
-      - name: generate third-party notices
-        run: |
-          set -euo pipefail
-          bash ci/build.sh cargo about generate --locked --config about.toml --output-file THIRD_PARTY_NOTICES.txt about.hbs
-          python3 scripts/generate-npm-notices.py /tmp/npm-notices.txt breadman/ui
-          printf '\n' >> THIRD_PARTY_NOTICES.txt
-          cat /tmp/npm-notices.txt >> THIRD_PARTY_NOTICES.txt
-
-      - name: stage artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp "target/release/breadpad" "dist/breadpad.unstripped"
-          cp "target/release/breadman" "dist/breadman.unstripped"
-          cp "target/release/breadpad" "dist/breadpad-x86_64"
-          strip "dist/breadpad-x86_64"
-          sha256sum "dist/breadpad-x86_64" | awk '{print $1}' > "dist/breadpad-x86_64.sha256"
-          cp "target/release/breadman" "dist/breadman-x86_64"
-          strip "dist/breadman-x86_64"
-          sha256sum "dist/breadman-x86_64" | awk '{print $1}' > "dist/breadman-x86_64.sha256"
-          cp "target/release/breadpadd" "dist/breadpadd.unstripped"
-          cp "target/release/breadpadd" "dist/breadpadd-x86_64"
-          strip "dist/breadpadd-x86_64"
-          sha256sum "dist/breadpadd-x86_64" | awk '{print $1}' > "dist/breadpadd-x86_64.sha256"
-          cp "contrib/breadpadd.service" dist/
-          cp "breadpad.example.toml" dist/
-          cp "LICENSE" dist/
-          cp "bakery.toml" dist/
-          cp "THIRD_PARTY_NOTICES.txt" dist/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: breadpad-binaries
-          path: dist/
-
+  release:
+    uses: Breadway/ci/.github/workflows/release.yml@v5
+    with:
+      track: beta
+      version: ${{ inputs.version }}
